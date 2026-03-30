@@ -55,5 +55,3 @@ output_videos/
 # Docker
 docker-compose.override.yml
 
-# Diagrams
-architectural_diagram/
