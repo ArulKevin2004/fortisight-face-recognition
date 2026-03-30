@@ -1,0 +1,77 @@
+version: '3.8'
+
+services:
+  # The Relational Database
+  postgres:
+    image: postgres:15-alpine
+    container_name: fortisight-postgres
+    environment:
+      - POSTGRES_USER=admin
+      - POSTGRES_PASSWORD=password
+      - POSTGRES_DB=faces
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    restart: always
+
+  # The Local Message Queue
+  redis:
+    image: redis:alpine
+    container_name: fortisight-redis
+    ports:
+      - "6379:6379"
+    restart: always
+
+  # The Central Distributed AI Engine
+  ai-engine:
+    build: .
+    container_name: fortisight-ai-engine
+    command: ["python", "ai_engine.py"]
+    depends_on:
+      - redis
+      - postgres
+    volumes:
+      # Map models to host so they aren't fully redownloaded every build
+      - ./models:/app/models
+      # Map uploads so it can read videos uploaded via FastAPI on the host
+      - ./uploads:/app/uploads
+    environment:
+      - REDIS_URL=redis://redis:6379/0
+      - DATABASE_URL=postgresql://admin:password@postgres:5432/faces
+      - FACE_DEVICE_ID=-1  # Change to 0 for GPU when deployed
+    restart: unless-stopped
+
+  # Dynamic Worker for Camera 1 (e.g., Front Door)
+  worker-front-door:
+    build: .
+    container_name: fortisight-worker-front-door
+    command: ["python", "camera_worker.py"]
+    depends_on:
+      - redis
+    volumes:
+      - ./uploads:/app/uploads
+    environment:
+      - REDIS_URL=redis://redis:6379/0
+      - CAM_NAME=FrontDoor
+      - RTSP_URL=0 # Change this to the real massive RTSP string when deploying
+      - SEND_FPS=5
+    restart: unless-stopped
+
+  # The FastAPI Backend logic (for handling User registration safely)
+  fastapi-app:
+    build: .
+    container_name: fortisight-fastapi
+    ports:
+      - "8000:8000"
+    depends_on:
+      - postgres
+    environment:
+      - DATABASE_URL=postgresql://admin:password@postgres:5432/faces
+    volumes:
+      - ./models:/app/models
+      - ./uploads:/app/uploads
+    restart: unless-stopped
+
+volumes:
+  pgdata:
